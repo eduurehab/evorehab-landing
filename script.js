@@ -25,9 +25,7 @@ document.addEventListener('DOMContentLoaded', function () {
   document.querySelectorAll('[data-yt-id]').forEach(function (link) {
     link.addEventListener('click', function (e) {
       e.preventDefault();
-      // Con las cookies de YouTube aceptadas, el vídeo se ve aquí; si no, se abre en YouTube (otra pestaña).
-      if (window.EvoCookies && EvoCookies.acepta()) openModal(link.getAttribute('data-yt-id'));
-      else window.open(link.href, '_blank', 'noopener');
+      openModal(link.getAttribute('data-yt-id'));
     });
   });
 
