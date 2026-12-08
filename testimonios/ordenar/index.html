@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="robots" content="noindex" />
+  <title>Ordenar testimonios | EVOREHAB</title>
+  <link rel="icon" href="/favicon.ico" />
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f8; color: #0b2a3d; padding: 0 16px 110px; }
+    main { max-width: 640px; margin: 0 auto; }
+    h1 { font-size: 24px; margin: 24px 0 6px; }
+    h2 { font-size: 19px; margin: 32px 0 8px; }
+    h3 { font-size: 13px; margin: 14px 0 6px; text-transform: uppercase; color: #5b7080; }
+    p { margin: 0 0 8px; line-height: 1.5; color: #5b7080; font-size: 14px; }
+    ul { list-style: none; margin: 0; padding: 0; min-height: 46px; border-radius: 12px; }
+    ul.ocultos { background: #e4eaee; padding: 6px 6px 0; }
+    li { display: flex; align-items: center; gap: 10px; background: #fff; border: 1px solid #dbe3e8; border-radius: 10px; padding: 8px; margin-bottom: 6px; cursor: grab; }
+    li.arrastrando { opacity: .4; }
+    li img { width: 72px; aspect-ratio: 16/9; object-fit: cover; border-radius: 6px; flex: none; }
+    li div { flex: 1; min-width: 0; font-size: 12.5px; color: #5b7080; }
+    li b { display: block; font-size: 14px; color: #0b2a3d; }
+    button { font: inherit; font-weight: 700; font-size: 13px; border: 1px solid #cbd6dd; background: #fff; color: #0b2a3d; border-radius: 8px; min-width: 34px; height: 34px; padding: 0 10px; cursor: pointer; flex: none; }
+    button:disabled { opacity: .35; cursor: default; }
+    .barra { position: fixed; left: 0; right: 0; bottom: 0; background: #0b2a3d; color: #fff; padding: 12px 16px; display: flex; gap: 12px; align-items: center; justify-content: center; }
+    .barra span { font-size: 13.5px; max-width: 460px; }
+    .barra button { background: #00e5ff; border: 0; height: 42px; padding: 0 22px; font-size: 15px; }
+    details { margin-top: 36px; background: #fff; border: 1px solid #dbe3e8; border-radius: 10px; padding: 12px 14px; font-size: 14px; }
+    summary { font-weight: 700; cursor: pointer; }
+    details li { display: list-item; border: 0; padding: 0; cursor: auto; }
+    details ol { padding-left: 20px; line-height: 1.6; }
+    input { width: 100%; padding: 10px; font: inherit; border: 1px solid #cbd6dd; border-radius: 8px; margin-bottom: 8px; }
+    @media (max-width: 480px) { li { flex-wrap: wrap; } li img { width: 56px; } li div { flex-basis: calc(100% - 66px); } li div + button { margin-left: auto; } }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Ordenar testimonios</h1>
+  <p>Arrastra los casos (o usa las flechas) para cambiar el orden. Con <b>Ocultar</b> pasan a "Ver más casos". Al terminar pulsa <b>Guardar</b>.</p>
+  <div id="listas"></div>
+
+  <details id="ajustes">
+    <summary>Clave para guardar (solo la primera vez)</summary>
+    <ol>
+      <li>Entra en <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">GitHub → crear clave</a> con tu cuenta.</li>
+      <li>Nombre: <b>Ordenar testimonios</b>. En "Expiration" elige la fecha que quieras.</li>
+      <li>En "Repository access" elige <b>Only select repositories</b> → <b>evorehab-landing</b>.</li>
+      <li>En "Permissions" añade <b>Contents</b> y ponlo en <b>Read and write</b>.</li>
+      <li>Pulsa <b>Generate token</b>, copia la clave, pégala aquí y dale a "Recordar clave".</li>
+    </ol>
+    <input id="clave" type="password" autocomplete="off" placeholder="Pega aquí la clave" />
+    <button type="button" id="recordar">Recordar clave</button>
+    <button type="button" id="olvidar">Borrarla de este navegador</button>
+    <p style="margin-top:8px">La clave se queda solo en este navegador. No se la mandes a nadie.</p>
+  </details>
+</main>
+
+<div class="barra"><span id="estado">Cargando…</span><button type="button" id="guardar" disabled>Guardar</button></div>
+
+<script>
+var API = 'https://api.github.com/repos/eduurehab/evorehab-landing/contents/testimonios/index.html';
+var BOTON = '<button class="tc tc-more" type="button" aria-expanded="false"><span class="tm-ic" aria-hidden="true"></span><span class="tm-lb">Ver más casos</span></button>';
+var SECCION = /(<section class="tp-cat" id="([^"]+)">[\s\S]*?<h2>([^<]*)<\/h2>[\s\S]*?<div class="carousel">[ \t]*\r?\n)([\s\S]*?)(\r?\n  <\/div>\r?\n  <div class="wrap">)/g;
+var TARJETA = /(?:[ \t]*<!--(?:(?!-->)[\s\S])*-->\r?\n)*[ \t]*<article [\s\S]*?<\/article>/g;
+var RESTO = /<button class="tc tc-more"[\s\S]*?<\/button>/;
+
+var secciones = [], cambios = false, arrastrada = null;
+var $ = function (id) { return document.getElementById(id); };
+
+function clave() { try { return localStorage.getItem('claveTestimonios') || ''; } catch (e) { return ''; } }
+function estado(t) { $('estado').textContent = t; }
+function texto(html, re) { var m = html.match(re); return m ? m[1] : ''; }
+
+// Separa la página en lesiones y tarjetas sin tocar el HTML de cada tarjeta
+function leer(pagina) {
+  var res = [], m;
+  SECCION.lastIndex = 0;
+  while ((m = SECCION.exec(pagina))) {
+    var cuerpo = m[4];
+    var tarjetas = (cuerpo.match(TARJETA) || []).map(function (html) {
+      var abre = texto(html, /(<article [^>]*>)/);
+      if (abre !== '<article class="tc">' && abre !== '<article class="tc tc-extra" hidden>') throw new Error('Hay una tarjeta con un formato que no reconozco.');
+      return { id: texto(html, /data-yt-id="([^"]+)"/), html: html, oculta: abre.indexOf('hidden') > 0,
+               nombre: texto(html, /class="tc-name">([^<]*)/), lesion: texto(html, /class="tc-inj[^"]*">([^<]*)/) };
+    });
+    if (cuerpo.replace(TARJETA, '').replace(RESTO, '').trim()) throw new Error('La sección "' + m[3] + '" tiene algo que no reconozco.');
+    res.push({ id: m[2], titulo: m[3], tarjetas: tarjetas });
+  }
+  if (!res.length) throw new Error('No encuentro los testimonios en la página.');
+  return res;
+}
+
+// Escribe el orden elegido sobre la última versión de la página
+function montar(pagina) {
+  var eol = pagina.indexOf('\r\n') >= 0 ? '\r\n' : '\n';
+  var actuales = leer(pagina);
+  SECCION.lastIndex = 0;
+  return pagina.replace(SECCION, function (todo, antes, id, titulo, cuerpo, despues) {
+    var mia = secciones.filter(function (s) { return s.id === id; })[0];
+    var actual = actuales.filter(function (s) { return s.id === id; })[0];
+    var porId = {};
+    actual.tarjetas.forEach(function (t) { porId[t.id] = t; });
+    if (!mia || mia.tarjetas.length !== actual.tarjetas.length || mia.tarjetas.some(function (t) { return !porId[t.id]; })) {
+      throw new Error('Los testimonios han cambiado mientras ordenabas. Recarga la página.');
+    }
+    function bloque(t) {
+      return porId[t.id].html.replace(/<article [^>]*>/, t.oculta ? '<article class="tc tc-extra" hidden>' : '<article class="tc">');
+    }
+    var vistas = mia.tarjetas.filter(function (t) { return !t.oculta; }).map(bloque);
+    var ocultas = mia.tarjetas.filter(function (t) { return t.oculta; }).map(bloque);
+    if (ocultas.length) vistas.push('        ' + BOTON);
+    return antes + vistas.concat(ocultas).join(eol) + despues;
+  });
+}
+
+function marcar() { cambios = true; estado('Tienes cambios sin guardar.'); $('guardar').disabled = false; }
+
+// Deja las ocultas al final, que es como salen en la web
+function ordenar(s) {
+  s.tarjetas = s.tarjetas.filter(function (t) { return !t.oculta; }).concat(s.tarjetas.filter(function (t) { return t.oculta; }));
+}
+
+function mover(s, t, oculta, antesDe) {
+  s.tarjetas.splice(s.tarjetas.indexOf(t), 1);
+  t.oculta = oculta;
+  var i = antesDe ? s.tarjetas.indexOf(antesDe) : s.tarjetas.length;
+  s.tarjetas.splice(i, 0, t);
+  ordenar(s);
+  marcar();
+  pintar();
+}
+
+function nuevo(tag, txt) { var e = document.createElement(tag); if (txt) e.textContent = txt; return e; }
+
+function fila(s, t, grupo, i) {
+  var li = nuevo('li');
+  li.draggable = true;
+  var img = nuevo('img');
+  img.src = 'https://img.youtube.com/vi/' + t.id + '/mqdefault.jpg';
+  img.alt = '';
+  img.draggable = false;
+  var datos = nuevo('div');
+  datos.appendChild(nuevo('b', t.nombre));
+  datos.appendChild(document.createTextNode(t.lesion));
+  li.appendChild(img);
+  li.appendChild(datos);
+  function boton(txt, label, fn, no) {
+    var b = nuevo('button', txt);
+    b.type = 'button';
+    b.setAttribute('aria-label', label + ' ' + t.nombre);
+    b.disabled = !!no;
+    b.onclick = fn;
+    li.appendChild(b);
+  }
+  boton('↑', 'Subir', function () { mover(s, t, t.oculta, grupo[i - 1]); }, i === 0);
+  boton('↓', 'Bajar', function () { mover(s, t, t.oculta, grupo[i + 2]); }, i === grupo.length - 1);
+  boton(t.oculta ? 'Mostrar' : 'Ocultar', t.oculta ? 'Mostrar' : 'Ocultar', function () {
+    var primeraOculta = s.tarjetas.filter(function (x) { return x.oculta && x !== t; })[0];
+    mover(s, t, !t.oculta, t.oculta ? null : primeraOculta);
+  });
+  li.ondragstart = function (e) { arrastrada = { s: s, t: t }; e.dataTransfer.setData('text/plain', t.id); li.className = 'arrastrando'; };
+  li.ondragend = function () { arrastrada = null; li.className = ''; };
+  li.ondrop = function (e) {
+    e.preventDefault(); e.stopPropagation();
+    if (!arrastrada || arrastrada.s !== s || arrastrada.t === t) return;
+    var r = li.getBoundingClientRect();
+    var despues = e.clientY > r.top + r.height / 2;
+    var resto = grupo.filter(function (x) { return x !== arrastrada.t; });
+    mover(s, arrastrada.t, t.oculta, despues ? resto[resto.indexOf(t) + 1] : t);
+  };
+  li.ondragover = function (e) { if (arrastrada && arrastrada.s === s) e.preventDefault(); };
+  return li;
+}
+
+function pintar() {
+  var caja = $('listas');
+  caja.textContent = '';
+  secciones.forEach(function (s) {
+    caja.appendChild(nuevo('h2', s.titulo));
+    [false, true].forEach(function (oculta) {
+      var grupo = s.tarjetas.filter(function (t) { return t.oculta === oculta; });
+      caja.appendChild(nuevo('h3', oculta ? 'En "Ver más casos"' : 'Se ven'));
+      var ul = nuevo('ul');
+      if (oculta) ul.className = 'ocultos';
+      grupo.forEach(function (t, i) { ul.appendChild(fila(s, t, grupo, i)); });
+      ul.ondragover = function (e) { if (arrastrada && arrastrada.s === s) e.preventDefault(); };
+      ul.ondrop = function (e) { e.preventDefault(); if (arrastrada && arrastrada.s === s) mover(s, arrastrada.t, oculta, null); };
+      caja.appendChild(ul);
+    });
+  });
+}
+
+function github(opciones) {
+  opciones = opciones || {};
+  opciones.cache = 'no-store';
+  opciones.headers = { Authorization: 'Bearer ' + clave(), Accept: 'application/vnd.github+json' };
+  return fetch(API + (opciones.method ? '' : '?ref=main'), opciones).then(function (r) {
+    if (r.ok) return r.json();
+    if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error('La clave no vale o ha caducado. Revísala abajo.');
+    throw new Error('GitHub ha respondido con un error (' + r.status + '). Inténtalo otra vez.');
+  });
+}
+function deBase64(b) { return new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g, '')), function (c) { return c.charCodeAt(0); })); }
+function aBase64(t) { var s = ''; new TextEncoder().encode(t).forEach(function (b) { s += String.fromCharCode(b); }); return btoa(s); }
+
+function cargar() {
+  // Con clave se lee de GitHub (siempre al día); sin ella, de la web publicada
+  var pagina = clave()
+    ? github().then(function (f) { return deBase64(f.content); })
+    : fetch('../index.html', { cache: 'no-store' }).then(function (r) { return r.text(); });
+  pagina.then(function (html) {
+    secciones = leer(html);
+    cambios = false;
+    pintar();
+    estado(clave() ? 'Sin cambios.' : 'Para guardar necesitas poner la clave (abajo).');
+  }).catch(function (e) { estado(e.message); $('ajustes').open = true; });
+}
+
+$('guardar').onclick = function () {
+  if (!clave()) { $('ajustes').open = true; $('ajustes').scrollIntoView({ behavior: 'smooth' }); estado('Falta la clave. Ponla abajo.'); return; }
+  $('guardar').disabled = true;
+  estado('Guardando…');
+  github().then(function (f) {
+    var antes = deBase64(f.content), despues = montar(antes);
+    if (antes === despues) return;
+    return github({ method: 'PUT', body: JSON.stringify({ message: 'Testimonios: nuevo orden desde la página de ordenar', content: aBase64(despues), sha: f.sha, branch: 'main' }) });
+  }).then(function () {
+    cambios = false;
+    estado('Guardado. En unos minutos se verá en la web.');
+  }).catch(function (e) { estado(e.message); $('guardar').disabled = false; });
+};
+
+$('recordar').onclick = function () {
+  var v = $('clave').value.trim();
+  if (!v) return;
+  try { localStorage.setItem('claveTestimonios', v); } catch (e) { estado('Este navegador no deja guardar la clave.'); return; }
+  $('clave').value = '';
+  $('ajustes').open = false;
+  if (cambios) estado('Clave guardada. Pulsa Guardar.'); else cargar();
+};
+$('olvidar').onclick = function () { try { localStorage.removeItem('claveTestimonios'); } catch (e) {} estado('Clave borrada de este navegador.'); };
+window.addEventListener('beforeunload', function (e) { if (cambios) e.preventDefault(); });
+
+cargar();
+</script>
+</body>
+</html>
